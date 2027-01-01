@@ -90,12 +90,18 @@ func (s *SignIn) fromDevice(w http.ResponseWriter, form url.Values) {
 }
 
 func (s *SignIn) revoke(w http.ResponseWriter, r *http.Request) {
-	s.End(r.PostForm.Get("token"))
+	s.end(r.PostForm.Get("token"))
 	w.WriteHeader(http.StatusOK)
 }
 
 // End closes the connection of a refresh, or all of them when it is empty: the account page.
 func (s *SignIn) End(refresh string) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	s.end(refresh)
+}
+
+func (s *SignIn) end(refresh string) {
 	for _, connection := range s.Connections {
 		if refresh == "" || connection.Refresh == refresh {
 			connection.isOver = true
@@ -105,6 +111,8 @@ func (s *SignIn) End(refresh string) {
 
 // Open counts the connections that still work.
 func (s *SignIn) Open() int {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
 	open := 0
 	for _, connection := range s.Connections {
 		if !connection.isOver {

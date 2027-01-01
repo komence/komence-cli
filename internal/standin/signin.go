@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -22,7 +23,9 @@ type Connection struct {
 // SignIn stands for the sign-in of Komence. It is not in the contract: it answers
 // as that sign-in does.
 type SignIn struct {
-	site        string
+	site string
+	// mutex is the one of the server, which holds it during a request.
+	mutex       *sync.Mutex
 	PersonalKey string
 	Connections []*Connection
 	// Person answers the consent page: "allow", "refuse", or nothing.

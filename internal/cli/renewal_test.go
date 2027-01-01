@@ -30,13 +30,14 @@ func signedInWithAnOldAccess(b *bench) {
 	if got := b.run("login", "--store", "file"); got.code != exitDone {
 		b.t.Fatal(got)
 	}
-	b.SignIn.Life = time.Hour
+	b.Hold(func() { b.SignIn.Life = time.Hour })
 }
 
 func TestProcessesThatRenewTogetherStaySignedIn(t *testing.T) {
 	b := newBench(t)
 	signedInWithAnOldAccess(b)
-	before := b.SignIn.Renewals
+	before, after := 0, 0
+	b.Hold(func() { before = b.SignIn.Renewals })
 	var all sync.WaitGroup
 	for range 8 {
 		all.Go(func() {
@@ -49,7 +50,8 @@ func TestProcessesThatRenewTogetherStaySignedIn(t *testing.T) {
 		})
 	}
 	all.Wait()
-	if renewed := b.SignIn.Renewals - before; renewed != 1 || b.SignIn.Open() != 1 {
+	b.Hold(func() { after = b.SignIn.Renewals })
+	if renewed := after - before; renewed != 1 || b.SignIn.Open() != 1 {
 		t.Errorf("%d renewals, %d open", renewed, b.SignIn.Open())
 	}
 }

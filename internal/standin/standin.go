@@ -60,12 +60,20 @@ func New(t testing.TB) *Server {
 	s := &Server{t: t, contract: read, done: map[string]kept{}, running: map[string]running{}, Data: newData()}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
 	s.SignIn = newSignIn(s.URL)
+	s.SignIn.mutex = &s.mutex
 	t.Cleanup(s.Close)
 	return s
 }
 
 // Address is the API address to give to the CLI.
 func (s *Server) Address() string { return s.URL + BasePath }
+
+// Hold runs a change, or a reading, between two requests: other processes may be asking.
+func (s *Server) Hold(do func()) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	do()
+}
 
 // Asked lists what the API received, refused requests included.
 func (s *Server) Asked() []Asked {
