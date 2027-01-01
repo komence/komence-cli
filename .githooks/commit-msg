@@ -1,0 +1,7 @@
+#!/bin/sh
+# One rule: a subject like « feat(signin): … ».
+set -eu
+if ! head -n 1 "$1" | grep -Eq '^(merge: |(feat|fix|docs|test|refactor|chore|ci)(\([a-z0-9-]+\))?: )'; then
+  echo "The subject starts with feat, fix, docs, test, refactor, chore or ci." >&2
+  exit 1
+fi

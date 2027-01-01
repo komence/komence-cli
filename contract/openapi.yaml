@@ -1,0 +1,3248 @@
+openapi: 3.1.0
+info:
+  title: Komence API
+  version: 2.0.1
+  summary: Read and write the data of your Komence workspaces.
+  description: |-
+    The Komence API gives access to workspaces, bases, tables, fields, records and visuals, with resources, HTTP verbs and JSON.
+
+    **Address.** `https://next.komence.io/api/v2`. It will move to `https://app.komence.io/api/v2`, with the same path; the move is announced, and the first address keeps answering directly afterwards, with the same tokens and ids. Until that announcement, `app.komence.io` does not serve this API. Read the base URL from a setting. Documentation: `https://doc.komence.io`.
+
+    **Ids.** One public id per object, with a prefix for its type (`wks_ bas_ tbl_ fld_ rec_ vis_ viw_ usr_ opt_`). Ids are opaque, stable and global: do not parse them, and do not assume a length.
+
+    **Fields.** The values of a record are keyed by field name, or by field id with `fieldKey=id`. In input, a field can always be designated by its name (case ignored) or by its `fld_` id, whatever `fieldKey` says: `fieldKey` only sets the keys of the output. `FieldType` gives the value format of each type.
+
+    **Times.** Every returned time is in UTC, with milliseconds (`2026-11-19T09:30:00.000Z`). In input, any RFC 3339 instant is accepted (offset allowed, milliseconds optional).
+
+    **Access.** Every request carries `Authorization: Bearer …`, with a personal token or with the access of a connected tool (see the security schemes). Both follow the same rules, and « token » means either one everywhere in this contract. A connected tool counts as one token for as long as it stays connected: renewing its access changes nothing for its rate limits, its idempotency keys or the answer to a record deleted twice. Connecting the tool again starts a new one. `x-komence-min-role` gives the minimal workspace role of each operation (`none`, `reader`, `editor`, `creator`) and `x-komence-effect` whether it is a `read` or a `write`; the rights are always the live rights of the person who gave the access.
+
+    **Transport.** HTTPS only: plain HTTP is refused, not redirected. Every answer under the base URL is JSON, errors included, and never a redirect or an HTML page, whatever the path: an unknown path or a method that is not served gives 404 NOT_FOUND, and a path that ends with a slash is answered directly. Cookies are ignored and never set: a request with a session cookie and no token gives 401. The token is accepted only in `Authorization`, never in the query string. No CORS: the API is not callable from a browser. A URL over 16 000 characters, a body over 1 MB, or an unknown query parameter or body key gives 400 VALIDATION_ERROR. Every response carries `X-Request-Id`, repeated as `error.requestId`. Answers are never cached on the way.
+
+    **Lists and writes.** One pagination and one error envelope. Writes go in atomic batches of 10, and every write accepts `Idempotency-Key`. After a 500, a 503 or a lost connection the write may have been done: send the same request again with the same key.
+
+    **Rate limits.** 5 requests per second per token, 20 per account, 50 per workspace; a 429 says which one in `error.limit`. A workspace's limit counts only requests from people who can see it; for anyone else the answer is 404. Failed authentications are limited too.
+
+    **Versions.** The version is in the path. A compatible change keeps it: a new operation, a new optional parameter, a new attribute in a response, field options included, a new value in an open enum, a new way to sign in. Clients must ignore attributes they do not know and accept unknown values in the enums marked `x-extensible-enum` (`Error.code`, `Error.limit`, `FieldType`, `Visual.type`, `Base.source`, `TableSummary.kind`, `Role`, `Member.status`, `User.language`, `TokenInfo.scope`, `TokenInfo.version`); treat an unknown scope as `readOnly`. A new field type comes with its own value format. A breaking change opens `/v3`, and the previous version stays served for at least 12 months.
+  license:
+    name: Proprietary
+    url: https://komence.io
+  contact:
+    name: Komence
+    url: https://komence.io
+externalDocs:
+  description: Documentation of the Komence API
+  url: https://doc.komence.io
+servers:
+  - url: https://next.komence.io/api/v2
+    description: Production. Will move to `https://app.komence.io/api/v2`, same path; this address keeps answering afterwards.
+security:
+  - bearerToken: []
+  - oauth: []
+tags:
+  - name: Me
+    description: The user the token acts for, and the limits of the token.
+  - name: Workspaces
+    description: Workspaces of the user and their members.
+  - name: Bases
+    description: Bases of a workspace.
+  - name: Tables
+    description: Tables of a base.
+  - name: Fields
+    description: Fields of a table and their types.
+  - name: Records
+    description: 'Records of a table: list, query, batch writes, upsert.'
+  - name: Visuals
+    description: Visuals of a base, read only in v2.0.
+paths:
+  /me:
+    get:
+      tags:
+        - Me
+      operationId: getMe
+      summary: Get the user the token acts for
+      x-komence-min-role: none
+      x-komence-effect: read
+      responses:
+        '200':
+          description: The current user.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      description: 'The token owner, and the token''s own limits: an integration knows it is read-only without trying a write. The answer has the same shape for a personal token and for a connected tool, and does not say which one was used.'
+  /workspaces:
+    get:
+      tags:
+        - Workspaces
+      operationId: listWorkspaces
+      summary: List the workspaces of the user
+      x-komence-min-role: none
+      x-komence-effect: read
+      responses:
+        '200':
+          description: A page of workspaces.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspacePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Cursor'
+      description: The workspaces the token owner is a member of; with a token limited to some workspaces, only those.
+  /workspaces/{workspaceId}:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceId'
+    get:
+      tags:
+        - Workspaces
+      operationId: getWorkspace
+      summary: Get a workspace
+      x-komence-min-role: reader
+      x-komence-effect: read
+      responses:
+        '200':
+          description: The workspace.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Workspace'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /workspaces/{workspaceId}/members:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceId'
+    get:
+      tags:
+        - Workspaces
+      operationId: listWorkspaceMembers
+      summary: List the members of a workspace
+      x-komence-min-role: reader
+      x-komence-effect: read
+      responses:
+        '200':
+          description: A page of members.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Cursor'
+      description: 'For a `reader` or an `editor`, active members only and without `email`; from `creator` up, `email` and the people invited (`status: invited`, `user` reduced to `{ email }` when they have no account).'
+  /workspaces/{workspaceId}/bases:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceId'
+    get:
+      tags:
+        - Bases
+      operationId: listBases
+      summary: List the bases of a workspace
+      x-komence-min-role: reader
+      x-komence-effect: read
+      responses:
+        '200':
+          description: A page of bases.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BasePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Cursor'
+    post:
+      tags:
+        - Bases
+      operationId: createBase
+      summary: Create an empty base
+      x-komence-min-role: creator
+      x-komence-effect: write
+      responses:
+        '201':
+          description: The created base.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Base'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBaseRequest'
+  /bases/{baseId}:
+    parameters:
+      - $ref: '#/components/parameters/BaseId'
+    get:
+      tags:
+        - Bases
+      operationId: getBase
+      summary: Get a base
+      x-komence-min-role: reader
+      x-komence-effect: read
+      responses:
+        '200':
+          description: The base.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Base'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    patch:
+      tags:
+        - Bases
+      operationId: updateBase
+      summary: Rename a base
+      x-komence-min-role: creator
+      x-komence-effect: write
+      responses:
+        '200':
+          description: The updated base.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Base'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateBaseRequest'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+  /bases/{baseId}/tables:
+    parameters:
+      - $ref: '#/components/parameters/BaseId'
+    get:
+      tags:
+        - Tables
+      operationId: listTables
+      summary: List the tables of a base
+      x-komence-min-role: reader
+      x-komence-effect: read
+      responses:
+        '200':
+          description: A page of tables.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TablePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Cursor'
+        - name: include
+          in: query
+          description: '`fields` returns each table with its fields: a base''s whole schema in one call.'
+          schema:
+            type: string
+            enum:
+              - fields
+      description: '422 UNPROCESSABLE on a base synced from Airtable (`source: airtable`).'
+    post:
+      tags:
+        - Tables
+      operationId: createTable
+      summary: Create a table
+      x-komence-min-role: creator
+      x-komence-effect: write
+      responses:
+        '201':
+          description: The created table.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Table'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      description: 'If the first entry of `fields` is a field of type `text`, it becomes the table''s first field; otherwise a field of type `text` named « Nom » is created first. No record is created. If one field is refused, nothing is created, the table included. A lookup is refused in `fields` (400): create it afterwards, once its relation exists. A table name is unique in its base, case ignored (409 NAME_TAKEN). 422 on a base synced from Airtable.'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTableRequest'
+  /tables/{tableId}:
+    parameters:
+      - $ref: '#/components/parameters/TableId'
+    get:
+      tags:
+        - Tables
+      operationId: getTable
+      summary: Get a table with its fields
+      x-komence-min-role: reader
+      x-komence-effect: read
+      responses:
+        '200':
+          description: The table.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Table'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    patch:
+      tags:
+        - Tables
+      operationId: updateTable
+      summary: Rename a table
+      x-komence-min-role: creator
+      x-komence-effect: write
+      responses:
+        '200':
+          description: The updated table.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Table'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTableRequest'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+  /tables/{tableId}/fields:
+    parameters:
+      - $ref: '#/components/parameters/TableId'
+    get:
+      tags:
+        - Fields
+      operationId: listFields
+      summary: List the fields of a table, in display order
+      x-komence-min-role: reader
+      x-komence-effect: read
+      responses:
+        '200':
+          description: The fields.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FieldList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      tags:
+        - Fields
+      operationId: createField
+      summary: Create a field
+      x-komence-min-role: creator
+      x-komence-effect: write
+      responses:
+        '201':
+          description: The created field.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Field'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FieldCreate'
+      description: Created at the end of the table. A field name is unique in its table, case ignored (`409 NAME_TAKEN`). A relation creates its reverse field in the linked table, which must be in the same base.
+  /fields/{fieldId}:
+    parameters:
+      - $ref: '#/components/parameters/FieldId'
+    patch:
+      tags:
+        - Fields
+      operationId: updateField
+      summary: Rename a field or change its options
+      description: '`options` merges: keys sent replace, keys not sent keep their value. `choices` lists every existing option: an option with its `id` is kept or renamed; one without `id` whose name matches an existing option (case ignored) is that option; any other one is created (a `color` left out is kept, a new option gets the default grey). Options are not removed through the API in v2.0: leaving an existing option out gives 422 UNPROCESSABLE; it is removed in Komence, with its confirmation. A new name already used in the table gives 409 NAME_TAKEN. Renaming an option to a name another option has (case ignored) gives 409 NAME_TAKEN. Creation-only keys (`linkedTableId`, `relationFieldId`, `sourceFieldId`) and read-only keys (`reverseFieldId`, `multiple`) are ignored when equal to the current value; a different value gives 400. So the `options` read by GET can be sent back as they are, unless an older text is empty or exceeds a maximum length. The whole field cannot: the body takes only `name` and `options`.'
+      x-komence-min-role: creator
+      x-komence-effect: write
+      responses:
+        '200':
+          description: The updated field.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Field'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateFieldRequest'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+  /tables/{tableId}/records:
+    parameters:
+      - $ref: '#/components/parameters/TableId'
+    get:
+      tags:
+        - Records
+      operationId: listRecords
+      summary: List records (filter, sort, fields, pagination)
+      x-komence-min-role: reader
+      x-komence-effect: read
+      responses:
+        '200':
+          description: A page of records.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/FieldKey'
+        - $ref: '#/components/parameters/Fields'
+        - name: filter
+          in: query
+          description: A JSON `Filter`, URL-encoded (20 conditions, 2 levels at most). For a filter longer than the URL allows, use `POST /tables/{tableId}/records/query`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Filter'
+              example:
+                and:
+                  - field: Status
+                    is: In production
+        - name: sort
+          in: query
+          description: 'A JSON array of `Sort`, URL-encoded (5 at most). Default: the table''s manual order; when `filter` limits `updatedTime` or `createdTime`, the order of that time, oldest first.'
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 5
+                items:
+                  $ref: '#/components/schemas/Sort'
+              example:
+                - field: Name
+                  direction: asc
+      description: 'Every sort ends with the record id as a tie-breaker, so pages are stable. v2.0: on a table over 4 000 records, sorting by a field, or by more than one key, gives 422 UNPROCESSABLE (sorting by one `timestamp` alone, or the manual order, is always available).'
+    post:
+      tags:
+        - Records
+      operationId: createRecords
+      summary: Create 1 to 10 records (atomic)
+      x-komence-min-role: editor
+      x-komence-effect: write
+      responses:
+        '201':
+          description: The created records.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/FieldKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRecordsRequest'
+            example:
+              records:
+                - fields:
+                    Name: SAP S/4HANA
+                    Status: In production
+                    Users: 1200
+                    Adoption rate: 0.425
+                    Go-live date: '2021-03-15'
+                    Vendor:
+                      - rec_example0000000000000000000000002
+    patch:
+      tags:
+        - Records
+      operationId: updateRecords
+      summary: Update 1 to 10 records, or upsert them (atomic)
+      x-komence-min-role: editor
+      x-komence-effect: write
+      responses:
+        '200':
+          description: The updated (and, with `upsert`, created) records.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UpdateRecordsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      description: Only the fields sent change; `null` empties a field. A relation written replaces the linked records; the status of a link that stays is kept. Without `upsert`, every entry needs its `id`. `data` follows the order of the request.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/FieldKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateRecordsRequest'
+    delete:
+      tags:
+        - Records
+      operationId: deleteRecords
+      summary: Delete 1 to 10 records (atomic)
+      x-komence-min-role: editor
+      x-komence-effect: write
+      responses:
+        '200':
+          description: The deleted records.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeletedRecordList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - name: ids
+          in: query
+          required: true
+          description: 'Record ids, 10 at most, comma-separated or repeated (`ids=rec_a&ids=rec_b`). The batch is refused as a whole: an unknown, invisible or foreign id gives 404 NOT_FOUND with `field` (`/ids/3`), a duplicate 400 VALIDATION_ERROR. A record this token already deleted in the last 24 h answers `deleted: true` again, so a retry is safe.'
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/RecordId'
+            maxItems: 10
+            minItems: 1
+          style: form
+          explode: false
+  /tables/{tableId}/records/query:
+    parameters:
+      - $ref: '#/components/parameters/TableId'
+    post:
+      tags:
+        - Records
+      operationId: queryRecords
+      summary: List records, parameters in the body
+      x-komence-min-role: reader
+      x-komence-effect: read
+      responses:
+        '200':
+          description: A page of records.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      description: 'Same parameters as `GET /tables/{tableId}/records`, in the body, for a filter longer than a URL allows: a URL over 16 000 characters gives 400 VALIDATION_ERROR, as a body over 1 MB. Every sort ends with the record id as a tie-breaker, so pages are stable. v2.0: on a table over 4 000 records, sorting by a field, or by more than one key, gives 422 UNPROCESSABLE (sorting by one `timestamp` alone, or the manual order, is always available).'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordQuery'
+  /records/{recordId}:
+    parameters:
+      - $ref: '#/components/parameters/RecordId'
+    get:
+      tags:
+        - Records
+      operationId: getRecord
+      summary: Get a record
+      x-komence-min-role: reader
+      x-komence-effect: read
+      responses:
+        '200':
+          description: The record.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Record'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      parameters:
+        - $ref: '#/components/parameters/FieldKey'
+    patch:
+      tags:
+        - Records
+      operationId: updateRecord
+      summary: Update a record
+      x-komence-min-role: editor
+      x-komence-effect: write
+      responses:
+        '200':
+          description: The updated record.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Record'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/FieldKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateRecordRequest'
+    delete:
+      tags:
+        - Records
+      operationId: deleteRecord
+      summary: Delete a record
+      x-komence-min-role: editor
+      x-komence-effect: write
+      responses:
+        '200':
+          description: The deleted record.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeletedRecord'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      description: 'Its links disappear from the reverse fields of the linked records. A record this token already deleted in the last 24 h answers `deleted: true` again (200), so a retry is safe.'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+  /bases/{baseId}/visuals:
+    parameters:
+      - $ref: '#/components/parameters/BaseId'
+    get:
+      tags:
+        - Visuals
+      operationId: listVisuals
+      summary: List the visuals of a base the user can see
+      x-komence-min-role: reader
+      x-komence-effect: read
+      responses:
+        '200':
+          description: A page of visuals.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisualPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Cursor'
+  /visuals/{visualId}:
+    parameters:
+      - $ref: '#/components/parameters/VisualId'
+    get:
+      tags:
+        - Visuals
+      operationId: getVisual
+      summary: Get a visual (type, table, views)
+      x-komence-min-role: reader
+      x-komence-effect: read
+      responses:
+        '200':
+          description: The visual.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Visual'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /tables/{tableId}/records/deleted:
+    parameters:
+      - $ref: '#/components/parameters/TableId'
+    get:
+      tags:
+        - Records
+      operationId: listDeletedRecords
+      summary: List records deleted since a time (incremental sync)
+      x-komence-min-role: reader
+      x-komence-effect: read
+      description: 'Deleted records are listed for 30 days, oldest first, whether they were deleted in Komence or through the API. With the `timestamp` filter on `updatedTime`, an integration keeps a copy in sync without re-reading the table. First pass: `since` is the `Date` header of the first response of the first copy, minus 1 minute. Next pass: `since` is the `Date` header of the first response of the previous pass, minus 1 minute (that response can leave after a deletion it does not know of), de-duplicated by `id`. After more than 30 days without a pass, read the whole table again.'
+      parameters:
+        - name: since
+          in: query
+          required: true
+          description: 'Inclusive: deletions at this instant or later. Within the last 30 days (else 400), which is checked on the first page only. With a `cursor`, send it again, identical.'
+          schema:
+            type: string
+            format: date-time
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of deleted records.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeletedRecordPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+components:
+  securitySchemes:
+    bearerToken:
+      type: http
+      scheme: bearer
+      description: |-
+        A personal token (`kmc_…`), created in Komence under Account › Integrations and shown once, for scripts and for the clients that accept one. It acts with its owner's live rights, within two limits chosen at creation, which cannot be changed afterwards:
+
+        - its scope: `readWrite` (default) or `readOnly`. A read-only token gets 403 FORBIDDEN (« This token is read-only. ») on every POST, PATCH and DELETE, except `POST /tables/{tableId}/records/query`, which is a read;
+        - its workspaces: all of them (default, including the workspaces joined later) or a list. Another workspace answers 404, as an invisible one.
+
+        A token created before v2 keeps working; `GET /me` gives its scope and its workspaces. A revoked token stops at its next request.
+    oauth:
+      type: oauth2
+      description: |-
+        The access of a connected tool (an AI assistant, a command line), given by a person who signs in to Komence in the browser and accepts it on a consent page. OAuth 2.1, authorization code with PKCE (S256).
+
+        On the consent page the person chooses the scope and the workspaces, with the same values and the same effects as for a personal token; the access never exceeds their live rights. The tool sends its access token in `Authorization: Bearer …`, like a personal token.
+
+        - The access token lasts 1 hour at most. The refresh token changes at each use, and a connection that is not used for 90 days ends.
+        - Using a refresh token twice ends the connection: store the new one before using it, and never refresh in parallel.
+        - One connection counts as one token, however often it is renewed: same rate limits, same idempotency keys, same answer to a record deleted twice. Connecting again starts a new one.
+        - An access is issued for one service: the `resource` of this API (RFC 8707) is its base URL. An access issued under one address of this API is accepted under the other.
+        - A connection revoked in Komence stops at its next request, refresh included.
+
+        A client finds the addresses of the sign-in in the published metadata (RFC 9728, then RFC 8414) and does not hard-code the ones below. Other sign-in flows may be added.
+      flows:
+        authorizationCode:
+          authorizationUrl: https://next.komence.io/api/auth/oauth2/authorize
+          tokenUrl: https://next.komence.io/api/auth/oauth2/token
+          refreshUrl: https://next.komence.io/api/auth/oauth2/token
+          scopes: {}
+  parameters:
+    WorkspaceId:
+      name: workspaceId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/WorkspaceId'
+    BaseId:
+      name: baseId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/BaseId'
+    TableId:
+      name: tableId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/TableId'
+    FieldId:
+      name: fieldId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/FieldId'
+    RecordId:
+      name: recordId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/RecordId'
+    VisualId:
+      name: visualId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/VisualId'
+    PageSize:
+      name: pageSize
+      in: query
+      description: 1 to 100.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 100
+    Cursor:
+      name: cursor
+      in: query
+      description: 'The `nextCursor` of the previous page. It carries the parameters of the first request that this list takes (`pageSize` for every list; `filter`, `sort`, `fields`, `fieldKey` for records; `include` for tables; `since` for deleted records): they may be sent again, identical (as pagination helpers do); a different value gives 400 VALIDATION_ERROR. A cursor from `GET /tables/{tableId}/records` is also accepted by `POST /tables/{tableId}/records/query`, and the reverse: use it when the URL would be too long.'
+      schema:
+        type: string
+    FieldKey:
+      name: fieldKey
+      in: query
+      schema:
+        type: string
+        enum:
+          - name
+          - id
+        default: name
+      description: 'Keys of `fields` in the response: `name` (default) or `id`. Input accepts both whatever this says. With `name`, two returned fields that have the same name (possible in older tables) give 400 VALIDATION_ERROR naming them, and a write writes nothing: use `fieldKey=id`.'
+    Fields:
+      name: fields
+      in: query
+      description: A field to return (name or `fld_` id), repeated for each (`fields=Name&fields=Status`). All fields by default.
+      style: form
+      explode: true
+      schema:
+        type: array
+        items:
+          type: string
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: 'Accepted on every POST, PATCH and DELETE (except `/records/query`). Stored for 24 h per token and key, with a fingerprint of the method, path, query string and body: the same request replayed returns the first response, once the owner''s current rights are checked again (404 if they can no longer see the object; a record that this request deleted still answers `deleted: true`) and with new attachment links; the same key with another fingerprint gives 409 CONFLICT. A request still running holds the key for 60 s at most, during which a replay gives 409; after that the key is free again. After a 500, a 503 or a lost connection, the write may have been done: retry with the same key. If it was done, its answer comes back; otherwise the request runs. A 5xx or a 429 is never stored. Every other answer to the request is, refusals included (400, 403, 404, 409 NAME_TAKEN, 422): once the cause is corrected, use a new key. Renewing the access of a connected tool changes nothing for its keys. Not replayed after the token is revoked.'
+      schema:
+        type: string
+        maxLength: 255
+  headers:
+    X-RateLimit-Limit:
+      description: Requests allowed per second for this token. Absent when the answer is given before a token is recognised.
+      schema:
+        type: integer
+    X-RateLimit-Remaining:
+      description: Requests left in the current second. Absent when the answer is given before a token is recognised.
+      schema:
+        type: integer
+    X-RateLimit-Reset:
+      description: Unix timestamp (seconds) when the window resets. Absent when the answer is given before a token is recognised.
+      schema:
+        type: integer
+    Retry-After:
+      description: Seconds to wait, on 429 and 503.
+      schema:
+        type: integer
+    X-Request-Id:
+      description: Unique id of the request (`req_…`), to quote to support. On every response.
+      required: true
+      schema:
+        type: string
+        pattern: ^req_[A-Za-z0-9]+$
+    WWW-Authenticate:
+      description: 'On 401: `Bearer realm="komence"` when no token was sent, `Bearer realm="komence", error="invalid_token"` otherwise (RFC 6750 §3.1). The body is the same in both cases. The header may also carry `resource_metadata`, the address where a tool finds how to sign in (RFC 9728).'
+      schema:
+        type: string
+  responses:
+    BadRequest:
+      description: 'VALIDATION_ERROR: malformed body, parameter or id; unknown query parameter; unknown or ambiguous field; two returned fields with the same name; value in the wrong format; read-only field.'
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+        X-RateLimit-Limit:
+          $ref: '#/components/headers/X-RateLimit-Limit'
+        X-RateLimit-Remaining:
+          $ref: '#/components/headers/X-RateLimit-Remaining'
+        X-RateLimit-Reset:
+          $ref: '#/components/headers/X-RateLimit-Reset'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: 'AUTHENTICATION_REQUIRED: missing, unknown, expired or revoked token (one answer, message "Missing, invalid, expired or revoked token.").'
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+        X-RateLimit-Limit:
+          $ref: '#/components/headers/X-RateLimit-Limit'
+        X-RateLimit-Remaining:
+          $ref: '#/components/headers/X-RateLimit-Remaining'
+        X-RateLimit-Reset:
+          $ref: '#/components/headers/X-RateLimit-Reset'
+        WWW-Authenticate:
+          $ref: '#/components/headers/WWW-Authenticate'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: 'FORBIDDEN (role, or read-only token: "This token is read-only.") or WORKSPACE_READ_ONLY.'
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+        X-RateLimit-Limit:
+          $ref: '#/components/headers/X-RateLimit-Limit'
+        X-RateLimit-Remaining:
+          $ref: '#/components/headers/X-RateLimit-Remaining'
+        X-RateLimit-Reset:
+          $ref: '#/components/headers/X-RateLimit-Reset'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: 'NOT_FOUND: unknown, invisible to the token owner, or outside the token''s workspaces (same answer). Also an unknown path, or a method that is not served.'
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+        X-RateLimit-Limit:
+          $ref: '#/components/headers/X-RateLimit-Limit'
+        X-RateLimit-Remaining:
+          $ref: '#/components/headers/X-RateLimit-Remaining'
+        X-RateLimit-Reset:
+          $ref: '#/components/headers/X-RateLimit-Reset'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Conflict:
+      description: NAME_TAKEN (case ignored) or CONFLICT (an `Idempotency-Key` replayed with another request, or still in progress).
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+        X-RateLimit-Limit:
+          $ref: '#/components/headers/X-RateLimit-Limit'
+        X-RateLimit-Remaining:
+          $ref: '#/components/headers/X-RateLimit-Remaining'
+        X-RateLimit-Reset:
+          $ref: '#/components/headers/X-RateLimit-Reset'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unprocessable:
+      description: PLAN_LIMIT_REACHED (see `limit`) or UNPROCESSABLE (a valid request refused by a Komence rule, or a base synced from Airtable).
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+        X-RateLimit-Limit:
+          $ref: '#/components/headers/X-RateLimit-Limit'
+        X-RateLimit-Remaining:
+          $ref: '#/components/headers/X-RateLimit-Remaining'
+        X-RateLimit-Reset:
+          $ref: '#/components/headers/X-RateLimit-Reset'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    TooManyRequests:
+      description: RATE_LIMITED (see `limit`), with `Retry-After`.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+        X-RateLimit-Limit:
+          $ref: '#/components/headers/X-RateLimit-Limit'
+        X-RateLimit-Remaining:
+          $ref: '#/components/headers/X-RateLimit-Remaining'
+        X-RateLimit-Reset:
+          $ref: '#/components/headers/X-RateLimit-Reset'
+        Retry-After:
+          $ref: '#/components/headers/Retry-After'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    InternalError:
+      description: INTERNAL_ERROR, never caused by input. A write may have been done; retry with the same `Idempotency-Key`.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+        X-RateLimit-Limit:
+          $ref: '#/components/headers/X-RateLimit-Limit'
+        X-RateLimit-Remaining:
+          $ref: '#/components/headers/X-RateLimit-Remaining'
+        X-RateLimit-Reset:
+          $ref: '#/components/headers/X-RateLimit-Reset'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unavailable:
+      description: 'MAINTENANCE: the API is in maintenance, switched off or temporarily unreachable. With `Retry-After`. A write may have been done; retry with the same `Idempotency-Key`.'
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+        X-RateLimit-Limit:
+          $ref: '#/components/headers/X-RateLimit-Limit'
+        X-RateLimit-Remaining:
+          $ref: '#/components/headers/X-RateLimit-Remaining'
+        X-RateLimit-Reset:
+          $ref: '#/components/headers/X-RateLimit-Reset'
+        Retry-After:
+          $ref: '#/components/headers/Retry-After'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    WorkspaceId:
+      type: string
+      pattern: ^wks_[A-Za-z0-9]+$
+      example: wks_example0000000000000000000000001
+    BaseId:
+      type: string
+      pattern: ^bas_[A-Za-z0-9]+$
+      example: bas_example0000000000000000000000001
+    TableId:
+      type: string
+      pattern: ^tbl_[A-Za-z0-9]+$
+      example: tbl_example0000000000000000000000001
+    FieldId:
+      type: string
+      pattern: ^fld_[A-Za-z0-9]+$
+      example: fld_example0000000000000000000000001
+    RecordId:
+      type: string
+      pattern: ^rec_[A-Za-z0-9]+$
+      example: rec_example0000000000000000000000001
+    VisualId:
+      type: string
+      pattern: ^vis_[A-Za-z0-9]+$
+      example: vis_example0000000000000000000000001
+    UserId:
+      type: string
+      pattern: ^usr_[A-Za-z0-9]+$
+      example: usr_example0000000000000000000000001
+    Error:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: object
+          required:
+            - code
+            - message
+            - requestId
+          properties:
+            code:
+              description: '400 VALIDATION_ERROR · 401 AUTHENTICATION_REQUIRED (missing, unknown, expired or revoked token: one answer) · 403 FORBIDDEN, WORKSPACE_READ_ONLY · 404 NOT_FOUND (unknown or invisible: same answer; also an unknown path) · 409 NAME_TAKEN, CONFLICT (only an `Idempotency-Key` replayed with another request or still in progress: no concurrency check in v2.0, the last write wins) · 422 PLAN_LIMIT_REACHED, UNPROCESSABLE · 429 RATE_LIMITED · 500 INTERNAL_ERROR (never caused by input) · 503 MAINTENANCE. The 401 message is always "Missing, invalid, expired or revoked token."'
+              anyOf:
+                - type: string
+                  enum:
+                    - VALIDATION_ERROR
+                    - AUTHENTICATION_REQUIRED
+                    - FORBIDDEN
+                    - WORKSPACE_READ_ONLY
+                    - NOT_FOUND
+                    - NAME_TAKEN
+                    - CONFLICT
+                    - PLAN_LIMIT_REACHED
+                    - UNPROCESSABLE
+                    - RATE_LIMITED
+                    - INTERNAL_ERROR
+                    - MAINTENANCE
+                - type: string
+              x-extensible-enum:
+                - VALIDATION_ERROR
+                - AUTHENTICATION_REQUIRED
+                - FORBIDDEN
+                - WORKSPACE_READ_ONLY
+                - NOT_FOUND
+                - NAME_TAKEN
+                - CONFLICT
+                - PLAN_LIMIT_REACHED
+                - UNPROCESSABLE
+                - RATE_LIMITED
+                - INTERNAL_ERROR
+                - MAINTENANCE
+            message:
+              type: string
+              description: In English, for humans; may change between versions. The `code` is the contract.
+            field:
+              type: string
+              description: The offending input as a JSON Pointer into the request (`/records/2/fields/Status`, `/filter/and/1/field`, `/ids/3`), so names with `.` or `[` stay unambiguous. Per RFC 6901, `/` in a name is written `~1` and `~` is written `~0` (“Inputs/Outputs” → `/records/0/fields/Inputs~1Outputs`).
+            limit:
+              description: 'PLAN_LIMIT_REACHED: the plan limit hit (bases, tables, visuals, records). RATE_LIMITED: the rate limit hit (token, account, workspace, authentication).'
+              anyOf:
+                - type: string
+                  enum:
+                    - bases
+                    - tables
+                    - visuals
+                    - records
+                    - token
+                    - account
+                    - workspace
+                    - authentication
+                - type: string
+              x-extensible-enum:
+                - bases
+                - tables
+                - visuals
+                - records
+                - token
+                - account
+                - workspace
+                - authentication
+            requestId:
+              type: string
+              description: Same as the `X-Request-Id` header.
+            fieldId:
+              $ref: '#/components/schemas/FieldId'
+              description: The field concerned, when there is one.
+    PageInfo:
+      type: object
+      required:
+        - nextCursor
+        - hasMore
+      properties:
+        nextCursor:
+          type:
+            - string
+            - 'null'
+          description: Opaque, do not assume a length; valid 24 h; carries the parameters of the first request. Null exactly when `hasMore` is false. An expired cursor gives VALIDATION_ERROR.
+        hasMore:
+          description: "`true` when another page follows. Then `nextCursor` is set."
+          type: boolean
+      description: 'A page may hold fewer than `pageSize` items, even none, while `hasMore` is true (a filter can leave few matches in what one page reads): keep following `nextCursor`.'
+    Role:
+      anyOf:
+        - type: string
+          enum:
+            - owner
+            - creator
+            - editor
+            - reader
+        - type: string
+      x-extensible-enum:
+        - owner
+        - creator
+        - editor
+        - reader
+    User:
+      type: object
+      required:
+        - id
+        - name
+        - email
+      properties:
+        id:
+          $ref: '#/components/schemas/UserId'
+        name:
+          description: "The name shown in Komence; the email address when the account has no name."
+          type: string
+        email:
+          description: "The email address of the account."
+          type: string
+          format: email
+        language:
+          description: "The language the person uses Komence in. Absent when the account has none."
+          anyOf:
+            - type: string
+              enum:
+                - fr
+                - en
+            - type: string
+          x-extensible-enum:
+            - fr
+            - en
+      example:
+        id: usr_example0000000000000000000000001
+        name: Claire Martin
+        email: claire.martin@example.com
+        language: fr
+    Workspace:
+      type: object
+      required:
+        - id
+        - name
+        - role
+        - createdTime
+        - readOnly
+      properties:
+        id:
+          $ref: '#/components/schemas/WorkspaceId'
+        name:
+          description: "The name of the workspace."
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+          description: The token owner's role in the workspace, as granted (a base's access list can lower it on that base).
+        createdTime:
+          description: "When the workspace was created."
+          type: string
+          format: date-time
+        readOnly:
+          type: boolean
+          description: 'True when the workspace is read-only: every write gives 403 WORKSPACE_READ_ONLY.'
+      example:
+        id: wks_example0000000000000000000000001
+        name: Group IT
+        role: owner
+        createdTime: '2025-09-02T08:12:00.000Z'
+        readOnly: false
+    Member:
+      type: object
+      required:
+        - user
+        - role
+        - status
+      properties:
+        user:
+          type: object
+          required: []
+          description: 'For a `reader` or an `editor`, active members only and without `email`; from `creator` up, `email` and the people invited (`status: invited`, `user` reduced to `{ email }` when they have no account).'
+          properties:
+            id:
+              $ref: '#/components/schemas/UserId'
+            name:
+              type: string
+            email:
+              type: string
+              format: email
+          minProperties: 1
+        role:
+          $ref: '#/components/schemas/Role'
+        status:
+          description: "`active` for a person who joined, `invited` for one who has not answered yet."
+          anyOf:
+            - type: string
+              enum:
+                - active
+                - invited
+            - type: string
+          x-extensible-enum:
+            - active
+            - invited
+    Base:
+      type: object
+      required:
+        - id
+        - workspaceId
+        - name
+        - createdTime
+        - source
+      properties:
+        id:
+          $ref: '#/components/schemas/BaseId'
+        workspaceId:
+          $ref: '#/components/schemas/WorkspaceId'
+        name:
+          description: "The name of the base."
+          type: string
+        createdTime:
+          description: "When the base was created."
+          type: string
+          format: date-time
+        source:
+          anyOf:
+            - type: string
+              enum:
+                - komence
+                - airtable
+            - type: string
+          x-extensible-enum:
+            - komence
+            - airtable
+          description: '`airtable`: a base synced live from Airtable, with no Komence tables. Its tables, fields and records answer 422 UNPROCESSABLE in v2.0; its visuals are listed.'
+      example:
+        id: bas_example0000000000000000000000001
+        workspaceId: wks_example0000000000000000000000001
+        name: IT landscape
+        createdTime: '2025-09-02T08:20:41.000Z'
+        source: komence
+    FieldType:
+      description: |-
+        The type of a field sets the format of its values. `x-komence-value-schemas` names the schema of a value for each type, in a response (`read`) and in a request (`write`, `null` when the type is read only).
+
+        In a response, an empty field is absent from `fields`, except a checkbox (`false`). In a request, `null` empties a field. A field with `readOnly: true` refuses every write, whatever its type. Values are returned raw: a CSV export by the client should escape a leading `= + - @`.
+      anyOf:
+        - type: string
+          enum:
+            - text
+            - longText
+            - number
+            - percent
+            - date
+            - checkbox
+            - url
+            - select
+            - multiSelect
+            - relation
+            - lookup
+            - attachment
+            - formula
+        - type: string
+      x-extensible-enum:
+        - text
+        - longText
+        - number
+        - percent
+        - date
+        - checkbox
+        - url
+        - select
+        - multiSelect
+        - relation
+        - lookup
+        - attachment
+        - formula
+      x-komence-value-schemas:
+        text:
+          read: TextValue
+          write: TextValueInput
+        longText:
+          read: LongTextValue
+          write: LongTextValueInput
+        number:
+          read: NumberValue
+          write: NumberValueInput
+        percent:
+          read: PercentValue
+          write: PercentValueInput
+        date:
+          read: DateValue
+          write: DateValue
+        checkbox:
+          read: CheckboxValue
+          write: CheckboxValue
+        url:
+          read: UrlValue
+          write: UrlValueInput
+        select:
+          read: SelectValue
+          write: SelectValueInput
+        multiSelect:
+          read: MultiSelectValue
+          write: MultiSelectValueInput
+        relation:
+          read: RelationValue
+          write: RelationValueInput
+        lookup:
+          read: LookupValue
+          write: null
+        attachment:
+          read: AttachmentValue
+          write: null
+        formula:
+          read: FormulaValue
+          write: null
+    TextValue:
+      type: string
+      description: A value of a `text` field.
+      example: SAP S/4HANA
+    TextValueInput:
+      type: string
+      maxLength: 500
+      description: Up to 500 characters. An empty string empties the field, like `null`.
+      example: SAP S/4HANA
+    LongTextValue:
+      type: string
+      description: A value of a `longText` field, with its line breaks (`\n`).
+      example: |-
+        ERP of the group.
+        Finance and purchasing.
+    LongTextValueInput:
+      type: string
+      maxLength: 15000
+      description: Up to 15 000 characters, line breaks as `\n`. An empty string empties the field, like `null`.
+      example: |-
+        ERP of the group.
+        Finance and purchasing.
+    NumberValue:
+      type: number
+      description: A value of a `number` field, as stored, with all its decimals. The displayed precision and the unit are options of the field, never part of the value.
+      example: 3.14159
+    NumberValueInput:
+      type: number
+      minimum: -1.0e+21
+      maximum: 1.0e+21
+      description: Any number from -1e21 to 1e21, whatever its decimals. It is stored as sent; `options.precision` only sets the display.
+      example: 1200
+    PercentValue:
+      type: number
+      description: 'A fraction: 0.425 is 42.5 %. Never rounded to a number of decimals: a value of up to 15 significant digits, read and sent back, is unchanged.'
+      example: 0.425
+    PercentValueInput:
+      type: number
+      minimum: -1.0e+19
+      maximum: 1.0e+19
+      description: 'A fraction from -1e19 to 1e19, whatever its decimals: 0.425 is 42.5 %. Only the decimal point moves, exactly, and filters compare on that value.'
+      example: 0.425
+    DateValue:
+      type: string
+      format: date
+      pattern: ^\d{4}-\d{2}-\d{2}$
+      description: '`YYYY-MM-DD`, with no time and no time zone. An older value stored as an instant reads as its day in Europe/Paris.'
+      example: '2021-03-15'
+    CheckboxValue:
+      type: boolean
+      description: Always present in a response.
+      example: true
+    UrlValue:
+      type: string
+      description: 'A read can return an older value that is not a URL: check its scheme before you make a link of it.'
+      example: https://www.sap.com
+    UrlValueInput:
+      type: string
+      maxLength: 500
+      pattern: '^[Hh][Tt][Tt][Pp][Ss]?:'
+      description: 'An absolute URL in `http:` or `https:`, up to 500 characters.'
+      example: https://www.sap.com
+    SelectValue:
+      type: string
+      description: The name of the option.
+      example: En production
+    SelectValueInput:
+      type: string
+      minLength: 1
+      description: The name of an option (case ignored) or its `opt_` id, which survives a rename.
+      example: opt_example1-0d26-4e56-a027-64c0fd9053fa
+    MultiSelectValue:
+      type: array
+      minItems: 1
+      items:
+        $ref: '#/components/schemas/SelectValue'
+      description: The names of the options.
+      example:
+        - Finance
+        - Purchasing
+    MultiSelectValueInput:
+      type: array
+      items:
+        $ref: '#/components/schemas/SelectValueInput'
+      description: Option names (case ignored) or `opt_` ids. A value given twice counts once. Replaces the whole value; an empty array empties the field, like `null`.
+      example:
+        - Finance
+        - opt_example3-92e3-400e-a4e4-a3035bd5b35b
+    RelationValue:
+      type: array
+      minItems: 1
+      items:
+        $ref: '#/components/schemas/RecordId'
+      description: The ids of the linked records. Always an array, even when `options.multiple` is false.
+      example:
+        - rec_example0000000000000000000000002
+    RelationValueInput:
+      type: array
+      items:
+        $ref: '#/components/schemas/RecordId'
+      maxItems: 5000
+      description: Ids of records of the linked table, 5 000 at most. A value given twice counts once. Replaces the whole value; an empty array empties the field, like `null`. More than one id when `options.multiple` is false gives 400 VALIDATION_ERROR; an id of another table, unknown or invisible, gives 404 NOT_FOUND with `field`.
+      example:
+        - rec_example0000000000000000000000002
+    LookupValue:
+      type: array
+      minItems: 1
+      items:
+        anyOf:
+          - $ref: '#/components/schemas/TextValue'
+          - $ref: '#/components/schemas/LongTextValue'
+          - $ref: '#/components/schemas/NumberValue'
+          - $ref: '#/components/schemas/PercentValue'
+          - $ref: '#/components/schemas/DateValue'
+          - $ref: '#/components/schemas/CheckboxValue'
+          - $ref: '#/components/schemas/UrlValue'
+          - $ref: '#/components/schemas/SelectValue'
+          - $ref: '#/components/schemas/RecordId'
+          - $ref: '#/components/schemas/Attachment'
+          - $ref: '#/components/schemas/FormulaValue'
+      description: 'The values read through the relation, each in the format of its source field. A flat array: a source with several values is flattened. Read only.'
+      example:
+        - Germany
+    Attachment:
+      type: object
+      required:
+        - url
+        - filename
+        - size
+        - expiresTime
+      properties:
+        url:
+          type: string
+          format: uri
+          description: 'A signed link on `https://files.komence.io`, a host that serves nothing else, sets no cookie and does not change when the API moves. It works without a token until `expiresTime`. The file always comes as a download (`Content-Disposition: attachment`, `nosniff`). A link that has expired, was altered, or whose record or file was deleted is refused, never redirected. Anyone who has the link can download the file: do not log or share it, and do not send the token to that host.'
+        filename:
+          description: "The name of the file, with its extension."
+          type: string
+        size:
+          type: integer
+          minimum: 0
+          description: In bytes.
+        expiresTime:
+          type: string
+          format: date-time
+          description: End of the link, 2 hours after the read. Reading the record again gives a new link.
+      example:
+        url: https://files.komence.io/f/8d2c41?sig=3b9e
+        filename: contrat-sap.pdf
+        size: 482113
+        expiresTime: '2026-11-19T11:30:00.000Z'
+    AttachmentValue:
+      type: array
+      minItems: 1
+      items:
+        $ref: '#/components/schemas/Attachment'
+      description: The files of the field. Read only in v2.0.
+      example:
+        - url: https://files.komence.io/f/8d2c41?sig=3b9e
+          filename: contrat-sap.pdf
+          size: 482113
+          expiresTime: '2026-11-19T11:30:00.000Z'
+    FormulaValue:
+      type:
+        - string
+        - number
+      description: A result kept as text or as a number, in some older tables only. Read only.
+      example: Q3 2024
+    FieldValue:
+      description: A value in a response, in the format of the type of its field (see `FieldType`).
+      anyOf:
+        - $ref: '#/components/schemas/TextValue'
+        - $ref: '#/components/schemas/LongTextValue'
+        - $ref: '#/components/schemas/NumberValue'
+        - $ref: '#/components/schemas/PercentValue'
+        - $ref: '#/components/schemas/DateValue'
+        - $ref: '#/components/schemas/CheckboxValue'
+        - $ref: '#/components/schemas/UrlValue'
+        - $ref: '#/components/schemas/SelectValue'
+        - $ref: '#/components/schemas/MultiSelectValue'
+        - $ref: '#/components/schemas/RelationValue'
+        - $ref: '#/components/schemas/LookupValue'
+        - $ref: '#/components/schemas/AttachmentValue'
+        - $ref: '#/components/schemas/FormulaValue'
+    FieldValueInput:
+      description: A value in a request, in the format of the type of its field (see `FieldType`), or `null` to empty the field. With `typecast`, a value written as text is accepted for the types that `Typecast` lists.
+      anyOf:
+        - $ref: '#/components/schemas/TextValueInput'
+        - $ref: '#/components/schemas/LongTextValueInput'
+        - $ref: '#/components/schemas/NumberValueInput'
+        - $ref: '#/components/schemas/PercentValueInput'
+        - $ref: '#/components/schemas/DateValue'
+        - $ref: '#/components/schemas/CheckboxValue'
+        - $ref: '#/components/schemas/UrlValueInput'
+        - $ref: '#/components/schemas/SelectValueInput'
+        - $ref: '#/components/schemas/MultiSelectValueInput'
+        - $ref: '#/components/schemas/RelationValueInput'
+        - type: 'null'
+    Field:
+      type: object
+      required:
+        - id
+        - name
+        - type
+        - readOnly
+        - description
+      properties:
+        id:
+          $ref: '#/components/schemas/FieldId'
+        name:
+          description: "The name of the field, and its key in `fields` unless `fieldKey=id`."
+          type: string
+        type:
+          $ref: '#/components/schemas/FieldType'
+        options:
+          $ref: '#/components/schemas/FieldOptions'
+        readOnly:
+          type: boolean
+          description: True for lookup, attachment, formula, the first field of a flow table, and the computed fields kept from an Airtable import (formulas, rollups, created and modified times, collaborators), which have the type of their stored value.
+        description:
+          type:
+            - string
+            - 'null'
+          readOnly: true
+          description: Null when there is none. Read only in v2.0.
+      example:
+        id: fld_example0000000000000000000000002
+        name: Criticality
+        type: select
+        readOnly: false
+        description: null
+        options:
+          choices:
+            - id: opt_example1-0d26-4e56-a027-64c0fd9053fa
+              name: High
+              color: '#FFE3E3'
+            - id: opt_example2-1c28-485d-afe3-ad89c043a7f6
+              name: Medium
+              color: '#FFE8CC'
+    FieldCreate:
+      description: A field to create; `options` depend on `type` (required for relation and lookup). `attachment` and `formula` cannot be created. A name already used in the table (case ignored) gives 409 NAME_TAKEN; a `linkedTableId` outside the base, or a lookup whose source is not a field of the relation's linked table, gives 400; a `linkedTableId`, `relationFieldId` or `sourceFieldId` that is unknown, invisible or out of reach gives the same 400; a table of a base synced from Airtable gives 422.
+      oneOf:
+        - $ref: '#/components/schemas/TableFieldCreate'
+        - type: object
+          additionalProperties: false
+          required:
+            - name
+            - type
+            - options
+          properties:
+            name:
+              type: string
+              minLength: 1
+              maxLength: 80
+            type:
+              type: string
+              enum:
+                - lookup
+            options:
+              $ref: '#/components/schemas/LookupCreateOptions'
+    TableFieldCreate:
+      description: 'A field that can be created with its table: any type of `FieldCreate` except `lookup`, whose relation must exist first.'
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required:
+            - name
+            - type
+          properties:
+            name:
+              type: string
+              minLength: 1
+              maxLength: 80
+            type:
+              type: string
+              enum:
+                - text
+                - longText
+                - date
+                - url
+        - type: object
+          additionalProperties: false
+          required:
+            - name
+            - type
+          properties:
+            name:
+              type: string
+              minLength: 1
+              maxLength: 80
+            type:
+              type: string
+              enum:
+                - number
+            options:
+              $ref: '#/components/schemas/NumberOptionsInput'
+        - type: object
+          additionalProperties: false
+          required:
+            - name
+            - type
+          properties:
+            name:
+              type: string
+              minLength: 1
+              maxLength: 80
+            type:
+              type: string
+              enum:
+                - percent
+            options:
+              $ref: '#/components/schemas/PercentOptionsInput'
+        - type: object
+          additionalProperties: false
+          required:
+            - name
+            - type
+          properties:
+            name:
+              type: string
+              minLength: 1
+              maxLength: 80
+            type:
+              type: string
+              enum:
+                - checkbox
+            options:
+              $ref: '#/components/schemas/CheckboxOptionsInput'
+        - type: object
+          additionalProperties: false
+          required:
+            - name
+            - type
+          properties:
+            name:
+              type: string
+              minLength: 1
+              maxLength: 80
+            type:
+              type: string
+              enum:
+                - select
+                - multiSelect
+            options:
+              $ref: '#/components/schemas/SelectOptionsInput'
+        - type: object
+          additionalProperties: false
+          required:
+            - name
+            - type
+            - options
+          properties:
+            name:
+              type: string
+              minLength: 1
+              maxLength: 80
+            type:
+              type: string
+              enum:
+                - relation
+            options:
+              $ref: '#/components/schemas/RelationCreateOptions'
+    RecordFieldsInput:
+      type: object
+      additionalProperties:
+        $ref: '#/components/schemas/FieldValueInput'
+      description: 'Field name (case ignored), or `fld_` id whatever `fieldKey` says, → value in the write format of its type. A name shared by two fields (possible in older tables) gives 400 VALIDATION_ERROR naming them: use the `fld_` id; the same for an option name shared by two options: use the `opt_` id. Writing a read-only field gives VALIDATION_ERROR and nothing is written. In a batch, an unknown, invisible or foreign record id gives 404 NOT_FOUND with `field` (`/records/3/id`) and a duplicate id 400 VALIDATION_ERROR; nothing in the batch is written.'
+    Record:
+      type: object
+      required:
+        - id
+        - createdTime
+        - updatedTime
+        - fields
+      properties:
+        id:
+          $ref: '#/components/schemas/RecordId'
+        createdTime:
+          description: "When the record was created."
+          type: string
+          format: date-time
+        updatedTime:
+          type: string
+          format: date-time
+          description: Changes with the record's own values and with a manual reorder (see `Filter` for what it does not cover).
+        fields:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/FieldValue'
+          description: Field name, or `fld_` id with `fieldKey=id`, → value in the read format of its type.
+      example:
+        id: rec_example0000000000000000000000001
+        createdTime: '2026-11-02T10:14:00.000Z'
+        updatedTime: '2026-11-18T09:01:00.000Z'
+        fields:
+          Name: SAP S/4HANA
+          Status: In production
+          Domains:
+            - Finance
+            - Purchasing
+          Users: 1200
+          Adoption rate: 0.425
+          Critical: true
+          Go-live date: '2021-03-15'
+          Vendor:
+            - rec_example0000000000000000000000002
+          Country (from Vendors):
+            - Germany
+    Filter:
+      description: 'A condition or a group (`and` / `or`), 2 levels and 20 conditions at most, checked before evaluation. Operators by type: text, longText, url: is, isNot, contains, doesNotContain · number, percent, date: is, isNot, lt, lte, gt, gte · checkbox: is · select: is, isNot, isAnyOf, isNoneOf · multiSelect, relation, lookup: hasAnyOf, hasAllOf, hasNoneOf · all: isEmpty, isNotEmpty. An operator that does not fit the field''s type gives VALIDATION_ERROR. `isNot`, `isNoneOf`, `hasNoneOf` and `doesNotContain` also match an empty field: add `isNotEmpty` to leave it out. On a checkbox, `isEmpty` matches an unchecked box, like `is: false`, and `isNotEmpty` a checked one. Text comparisons ignore case; a select or multiSelect value is an option name (case ignored) or its `opt_` id, so a filter survives an option rename; dates compare by day; relations filter by record ids, and a record id that is unknown or invisible matches nothing. Incremental sync: a `timestamp` condition on `createdTime` or `updatedTime`; re-read from the largest `updatedTime` seen minus 5 seconds (a write that started earlier can commit later), with `gte`, and de-duplicate by id. Make the first copy the same way, with `sort: [{ "timestamp": "updatedTime" }]` or `gte: 1970-01-01T00:00:00.000Z`: a first copy read in manual order can miss a change made while it is read. `updatedTime` changes with the record''s own values and with a manual reorder; it does not change when a reverse relation, a lookup source or an option name changes: a client that shows those reads them again. Deleted records come from `GET /tables/{tableId}/records/deleted`.'
+      oneOf:
+        - type: object
+          required:
+            - and
+          properties:
+            and:
+              description: "Every condition of the list must hold."
+              type: array
+              maxItems: 20
+              items:
+                $ref: '#/components/schemas/Filter'
+              minItems: 1
+          additionalProperties: false
+        - type: object
+          required:
+            - or
+          properties:
+            or:
+              description: "At least one condition of the list must hold."
+              type: array
+              maxItems: 20
+              items:
+                $ref: '#/components/schemas/Filter'
+              minItems: 1
+          additionalProperties: false
+        - $ref: '#/components/schemas/FilterCondition'
+        - $ref: '#/components/schemas/TimestampCondition'
+      example:
+        and:
+          - field: Criticality
+            isAnyOf:
+              - High
+              - Medium
+          - timestamp: updatedTime
+            gte: '2026-11-19T09:30:00.000Z'
+    Sort:
+      type: object
+      description: Either `field` or `timestamp` (`createdTime`, `updatedTime`).
+      oneOf:
+        - required:
+            - field
+        - required:
+            - timestamp
+      properties:
+        field:
+          description: "The field to sort by, by name or `fld_` id."
+          type: string
+        timestamp:
+          description: "The time to sort by, instead of a field."
+          type: string
+          enum:
+            - createdTime
+            - updatedTime
+        direction:
+          type: string
+          enum:
+            - asc
+            - desc
+          default: asc
+          description: Lists sort by option order, as on screen.
+      additionalProperties: false
+    View:
+      type: object
+      required:
+        - id
+        - name
+        - isDefault
+      properties:
+        id:
+          description: "The id of the view."
+          type: string
+          pattern: ^viw_[A-Za-z0-9_-]+$
+        name:
+          description: "The name of the view."
+          type: string
+        isDefault:
+          description: "`true` for the default view of the visual."
+          type: boolean
+    Visual:
+      type: object
+      required:
+        - id
+        - baseId
+        - name
+        - type
+        - tableId
+        - views
+        - url
+      properties:
+        id:
+          $ref: '#/components/schemas/VisualId'
+        baseId:
+          $ref: '#/components/schemas/BaseId'
+        name:
+          description: "The name of the visual."
+          type: string
+        type:
+          description: "The kind of visual."
+          anyOf:
+            - type: string
+              enum:
+                - blocks
+                - flow
+                - roadmap
+            - type: string
+          x-extensible-enum:
+            - blocks
+            - flow
+            - roadmap
+        tableId:
+          anyOf:
+            - $ref: '#/components/schemas/TableId'
+            - type: 'null'
+          description: Null for a visual without a source table.
+        views:
+          description: "The views of the visual."
+          type: array
+          items:
+            $ref: '#/components/schemas/View'
+        url:
+          type: string
+          format: uri
+          pattern: /v/vis_[A-Za-z0-9]+$
+          description: 'Address of the visual in Komence, for a person who is signed in: `/v/{visualId}`, on the host of the API (`next.komence.io`, then `app.komence.io` once the API has moved).'
+      example:
+        id: vis_example0000000000000000000000001
+        baseId: bas_example0000000000000000000000001
+        name: Blocks - Applications
+        type: blocks
+        tableId: tbl_example0000000000000000000000001
+        views:
+          - id: viw_109aac8d-b88c-47e9-ad70-17c6621e809b
+            name: Default view
+            isDefault: true
+        url: https://next.komence.io/v/vis_example0000000000000000000000001
+    TableSummary:
+      type: object
+      required:
+        - id
+        - baseId
+        - name
+        - kind
+        - primaryFieldId
+        - recordCount
+        - createdTime
+        - description
+      properties:
+        id:
+          $ref: '#/components/schemas/TableId'
+        baseId:
+          $ref: '#/components/schemas/BaseId'
+        name:
+          description: "The name of the table."
+          type: string
+        kind:
+          anyOf:
+            - type: string
+              enum:
+                - standard
+                - flow
+            - type: string
+          x-extensible-enum:
+            - standard
+            - flow
+          description: A `flow` table has the relations Source, Cible, Intermédiaire and Éléments échangés; its first field is computed (« Source > Cible »), read only.
+        primaryFieldId:
+          anyOf:
+            - $ref: '#/components/schemas/FieldId'
+            - type: 'null'
+          description: The first field, which names the records. Null for a table without fields.
+        recordCount:
+          type:
+            - integer
+            - 'null'
+          description: Number of records, 0 for a table just created. Null for an older table that has not been counted yet; the 4 000-record caps apply all the same.
+        createdTime:
+          description: "When the table was created."
+          type: string
+          format: date-time
+        description:
+          type:
+            - string
+            - 'null'
+          readOnly: true
+          description: Null when there is none. Read only in v2.0.
+      example:
+        id: tbl_example0000000000000000000000001
+        baseId: bas_example0000000000000000000000001
+        name: Applications
+        kind: standard
+        primaryFieldId: fld_example0000000000000000000000001
+        recordCount: 148
+        description: null
+        createdTime: '2025-09-02T08:21:03.000Z'
+    Table:
+      allOf:
+        - $ref: '#/components/schemas/TableSummary'
+        - type: object
+          required:
+            - fields
+          properties:
+            fields:
+              type: array
+              items:
+                $ref: '#/components/schemas/Field'
+              description: The fields, in display order.
+    WorkspacePage:
+      allOf:
+        - $ref: '#/components/schemas/PageInfo'
+        - type: object
+          required:
+            - data
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Workspace'
+    MemberPage:
+      allOf:
+        - $ref: '#/components/schemas/PageInfo'
+        - type: object
+          required:
+            - data
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Member'
+    BasePage:
+      allOf:
+        - $ref: '#/components/schemas/PageInfo'
+        - type: object
+          required:
+            - data
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Base'
+    VisualPage:
+      allOf:
+        - $ref: '#/components/schemas/PageInfo'
+        - type: object
+          required:
+            - data
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Visual'
+    RecordPage:
+      allOf:
+        - $ref: '#/components/schemas/PageInfo'
+        - type: object
+          required:
+            - data
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Record'
+    TablePage:
+      allOf:
+        - $ref: '#/components/schemas/PageInfo'
+        - type: object
+          required:
+            - data
+          properties:
+            data:
+              type: array
+              items:
+                anyOf:
+                  - $ref: '#/components/schemas/Table'
+                  - $ref: '#/components/schemas/TableSummary'
+    CreateBaseRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+    UpdateBaseRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+    CreateTableRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        fields:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/TableFieldCreate'
+          description: Fields created with the table, all or none. The first one becomes the first field of the table when its type is `text`; otherwise a field of type `text` named « Nom » is created before them. A lookup is refused (400).
+    UpdateTableRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+    UpdateFieldRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        options:
+          $ref: '#/components/schemas/FieldOptionsInput'
+      minProperties: 1
+    CreateRecordsRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - records
+      properties:
+        records:
+          type: array
+          minItems: 1
+          maxItems: 10
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - fields
+            properties:
+              fields:
+                $ref: '#/components/schemas/RecordFieldsInput'
+        typecast:
+          $ref: '#/components/schemas/Typecast'
+    UpdateRecordsRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - records
+      properties:
+        records:
+          type: array
+          minItems: 1
+          maxItems: 10
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - fields
+            properties:
+              id:
+                $ref: '#/components/schemas/RecordId'
+              fields:
+                $ref: '#/components/schemas/RecordFieldsInput'
+        upsert:
+          type: object
+          additionalProperties: false
+          required:
+            - matchOn
+          properties:
+            matchOn:
+              type: array
+              minItems: 1
+              maxItems: 3
+              items:
+                type: string
+          description: 'Records without `id` are matched on these fields (name or `fld_` id; text, longText, number, percent, date, url or select), compared like the filter `is` (case ignored for text; a select value may be its `opt_` id): updated if one record matches, created if none. Several matches give 422 UNPROCESSABLE; an empty match value, or two entries on the same record, give 400 VALIDATION_ERROR; nothing in the batch is written. v2.0: upsert on a table over 4 000 records gives 422 UNPROCESSABLE. A match that would read too much data gives 422 UNPROCESSABLE, never 500.'
+        typecast:
+          $ref: '#/components/schemas/Typecast'
+    RecordQuery:
+      type: object
+      additionalProperties: false
+      properties:
+        filter:
+          $ref: '#/components/schemas/Filter'
+        sort:
+          description: "The sort keys, the first one first."
+          type: array
+          maxItems: 5
+          items:
+            $ref: '#/components/schemas/Sort'
+        fields:
+          description: "The fields to return, by name or `fld_` id. All of them by default."
+          type: array
+          items:
+            type: string
+        fieldKey:
+          type: string
+          enum:
+            - name
+            - id
+          default: name
+          description: As the `fieldKey` parameter of `GET /tables/{tableId}/records`, two returned fields with the same name included.
+        pageSize:
+          description: "The number of records per page."
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 100
+        cursor:
+          description: "The `nextCursor` of the previous page."
+          type: string
+    UpdateRecordRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - fields
+      properties:
+        fields:
+          $ref: '#/components/schemas/RecordFieldsInput'
+        typecast:
+          $ref: '#/components/schemas/Typecast'
+    Typecast:
+      type: boolean
+      default: false
+      description: 'Convert values written as text: numbers in English or French format ("42", "42.5", "42,5", "1 200"; a single comma or point is the decimal mark: "1,200" is 1.2); percents as "42 %" or "42%" (→ 0.42); checkbox from true/false, oui/non, vrai/faux, 1/0 (case ignored); dates from any ISO 8601 date or instant (its day in Europe/Paris); multiSelect from a comma-separated string; an unknown select option is created at the end of the list (an `editor` may). Anything else stays a VALIDATION_ERROR. Never applies to `relation`: ids only, no record is created.'
+    RecordList:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Record'
+          description: In the order of the request.
+    UpdateRecordsResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Record'
+          description: In the order of the request.
+        createdRecords:
+          description: With `upsert` only.
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordId'
+        updatedRecords:
+          description: With `upsert` only.
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordId'
+      required:
+        - data
+    FieldList:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Field'
+    DeletedRecord:
+      type: object
+      required:
+        - id
+        - deleted
+      properties:
+        id:
+          $ref: '#/components/schemas/RecordId'
+        deleted:
+          description: "Always `true`."
+          type: boolean
+          const: true
+    DeletedRecordList:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeletedRecord'
+          description: In the order of the request.
+    DeletedRecordEntry:
+      type: object
+      required:
+        - id
+        - deletedTime
+      properties:
+        id:
+          $ref: '#/components/schemas/RecordId'
+        deletedTime:
+          description: "When the record was deleted."
+          type: string
+          format: date-time
+    DeletedRecordPage:
+      allOf:
+        - $ref: '#/components/schemas/PageInfo'
+        - type: object
+          required:
+            - data
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/DeletedRecordEntry'
+    Choice:
+      type: object
+      required:
+        - id
+        - name
+      properties:
+        id:
+          description: "The id of the option."
+          type: string
+          pattern: ^opt_[A-Za-z0-9_-]+$
+        name:
+          description: "The label of the option."
+          type: string
+        color:
+          type: string
+          description: Background colour, hexadecimal (`#RRGGBB`). An older colour in another form is returned as it is.
+      example:
+        id: opt_example1-0d26-4e56-a027-64c0fd9053fa
+        name: High
+        color: '#FFE3E3'
+    ChoiceInput:
+      type: object
+      properties:
+        id:
+          description: "The id of an existing option. Leave it out for a new one."
+          type: string
+          pattern: ^opt_[A-Za-z0-9_-]+$
+        name:
+          description: "The label of the option."
+          type: string
+          minLength: 1
+          maxLength: 50
+        color:
+          type: string
+          description: 'Background colour: one of the Komence palette, written `#RRGGBB` (case ignored), or the current colour of the option, unchanged, whatever its form. Anything else gives 400 VALIDATION_ERROR. The palette, which can gain colours: cyan `#C5F6FA`, `#66D9E8`, `#22B8CF`, `#0C8599`; teal `#C3FAE8`, `#63E6BE`, `#20C997`, `#099268`; green `#D3F9D8`, `#8CE99A`, `#51CF66`, `#2F9E44`; lime `#E9FAC8`, `#C0EB75`, `#94D82D`, `#66A80F`; yellow `#FFF3BF`, `#FFE066`, `#FCC419`, `#F08C00`; orange `#FFE8CC`, `#FFC078`, `#FF922B`, `#E8590C`; red `#FFE3E3`, `#FFA8A8`, `#FF6B6B`, `#E03131`; pink `#FFDEEB`, `#FAA2C1`, `#F06595`, `#C2255C`; grape `#F3D9FA`, `#E599F7`, `#CC5DE8`, `#9C36B5`; violet `#E5DBFF`, `#B197FC`, `#845EF7`, `#6741D9`; indigo `#DBE4FF`, `#91A7FF`, `#5C7CFA`, `#3B5BDB`; blue `#D0EBFF`, `#74C0FC`, `#339AF0`, `#1971C2`; grey `#F1F3F5`, `#CED4DA`, `#ADB5BD`, `#343A40`.'
+      anyOf:
+        - required:
+            - id
+        - required:
+            - name
+      description: 'In `PATCH /fields/{fieldId}`: `{ id }` alone keeps the option as it is; `{ id, name }` renames it; `{ name }` matches an existing option by name (case ignored), or creates one. Option names are unique in a field, case ignored. A `color` left out is kept (a new option gets the default grey).'
+      additionalProperties: false
+    NumberOptions:
+      type: object
+      properties:
+        precision:
+          type: integer
+          minimum: 0
+          description: Decimals displayed.
+        unit:
+          type: string
+          description: Free text, e.g. €, kg, kWh.
+    NumberOptionsInput:
+      type: object
+      additionalProperties: false
+      properties:
+        precision:
+          type: integer
+          minimum: 0
+          maximum: 4
+          description: Decimals displayed.
+        unit:
+          type: string
+          maxLength: 10
+          description: Free text, e.g. €, kg, kWh.
+    PercentOptions:
+      type: object
+      properties:
+        precision:
+          type: integer
+          minimum: 0
+          description: Decimals displayed.
+    PercentOptionsInput:
+      type: object
+      additionalProperties: false
+      properties:
+        precision:
+          type: integer
+          minimum: 0
+          maximum: 4
+          description: Decimals displayed.
+    SelectOptions:
+      type: object
+      required:
+        - choices
+      properties:
+        choices:
+          type: array
+          items:
+            $ref: '#/components/schemas/Choice'
+          description: In display order, which is also the sort order. Names are unique in a field, case ignored.
+    SelectOptionsInput:
+      type: object
+      additionalProperties: false
+      required:
+        - choices
+      properties:
+        choices:
+          type: array
+          maxItems: 5000
+          items:
+            $ref: '#/components/schemas/ChoiceInput'
+          description: In display order, which is also the sort order. Names are unique in a field, case ignored.
+    RelationOptions:
+      type: object
+      properties:
+        linkedTableId:
+          $ref: '#/components/schemas/TableId'
+          description: The linked table, in the same base.
+        reverseFieldId:
+          $ref: '#/components/schemas/FieldId'
+          description: The reverse field, in the linked table, named after the table that holds the relation (numbered when the name is taken). Absent for a relation of a table to itself.
+        multiple:
+          type: boolean
+          description: False when the relation takes one record at most. Chosen at creation.
+    RelationOptionsInput:
+      type: object
+      additionalProperties: false
+      description: What `PATCH` takes back from a relation. None of these keys can change; each is ignored when equal to its current value.
+      properties:
+        linkedTableId:
+          $ref: '#/components/schemas/TableId'
+        reverseFieldId:
+          $ref: '#/components/schemas/FieldId'
+        multiple:
+          description: "`true` when a record can be linked to several others."
+          type: boolean
+    LookupOptions:
+      type: object
+      properties:
+        relationFieldId:
+          $ref: '#/components/schemas/FieldId'
+          description: A relation field of this table.
+        sourceFieldId:
+          $ref: '#/components/schemas/FieldId'
+          description: A field of the relation's linked table.
+    LookupOptionsInput:
+      type: object
+      additionalProperties: false
+      description: What `PATCH` takes back from a lookup. None of these keys can change; each is ignored when equal to its current value.
+      properties:
+        relationFieldId:
+          $ref: '#/components/schemas/FieldId'
+        sourceFieldId:
+          $ref: '#/components/schemas/FieldId'
+    CheckboxOptions:
+      type: object
+      properties:
+        checkedLabel:
+          description: "The label shown for a checked box. “Oui” when none was given at creation."
+          type: string
+        uncheckedLabel:
+          description: "The label shown for an unchecked box. “Non” when none was given at creation."
+          type: string
+    CheckboxOptionsInput:
+      type: object
+      additionalProperties: false
+      properties:
+        checkedLabel:
+          description: "The label shown for a checked box. “Oui” when none was given at creation."
+          type: string
+          minLength: 1
+          maxLength: 200
+        uncheckedLabel:
+          description: "The label shown for an unchecked box. “Non” when none was given at creation."
+          type: string
+          minLength: 1
+          maxLength: 200
+    FieldOptions:
+      description: 'Depends on `type`: number NumberOptions, percent PercentOptions, select/multiSelect SelectOptions, relation RelationOptions, lookup LookupOptions, checkbox CheckboxOptions; none for the others. An option not known yet can appear: ignore it.'
+      anyOf:
+        - $ref: '#/components/schemas/NumberOptions'
+        - $ref: '#/components/schemas/PercentOptions'
+        - $ref: '#/components/schemas/SelectOptions'
+        - $ref: '#/components/schemas/RelationOptions'
+        - $ref: '#/components/schemas/LookupOptions'
+        - $ref: '#/components/schemas/CheckboxOptions'
+        - type: object
+    FieldOptionsInput:
+      description: 'Depends on `type`: number NumberOptionsInput, percent PercentOptionsInput, select/multiSelect SelectOptionsInput, relation RelationOptionsInput, lookup LookupOptionsInput, checkbox CheckboxOptionsInput; none for the others. An unknown key is refused.'
+      anyOf:
+        - $ref: '#/components/schemas/NumberOptionsInput'
+        - $ref: '#/components/schemas/PercentOptionsInput'
+        - $ref: '#/components/schemas/SelectOptionsInput'
+        - $ref: '#/components/schemas/RelationOptionsInput'
+        - $ref: '#/components/schemas/LookupOptionsInput'
+        - $ref: '#/components/schemas/CheckboxOptionsInput'
+    FilterCondition:
+      type: object
+      required:
+        - field
+      additionalProperties: false
+      minProperties: 2
+      maxProperties: 2
+      description: A field (name or `fld_` id) and exactly one operator. An array operator needs at least one value (an empty array gives 400, never « match all »).
+      properties:
+        field:
+          description: "The field to test, by name or `fld_` id."
+          type: string
+        is:
+          type:
+            - string
+            - number
+            - boolean
+        isNot:
+          type:
+            - string
+            - number
+            - boolean
+        contains:
+          type: string
+          minLength: 1
+        doesNotContain:
+          type: string
+          minLength: 1
+        lt:
+          type:
+            - string
+            - number
+        lte:
+          type:
+            - string
+            - number
+        gt:
+          type:
+            - string
+            - number
+        gte:
+          type:
+            - string
+            - number
+        isAnyOf:
+          description: "The value is one of the list."
+          type: array
+          items:
+            type:
+              - string
+              - number
+          maxItems: 100
+          minItems: 1
+        isNoneOf:
+          description: "The value is none of the list. An empty field matches."
+          type: array
+          items:
+            type:
+              - string
+              - number
+          maxItems: 100
+          minItems: 1
+        hasAnyOf:
+          description: "The field holds at least one value of the list."
+          type: array
+          items:
+            type:
+              - string
+              - number
+          maxItems: 100
+          minItems: 1
+        hasAllOf:
+          description: "The field holds every value of the list."
+          type: array
+          items:
+            type:
+              - string
+              - number
+          maxItems: 100
+          minItems: 1
+        hasNoneOf:
+          description: "The field holds no value of the list. An empty field matches."
+          type: array
+          items:
+            type:
+              - string
+              - number
+          maxItems: 100
+          minItems: 1
+        isEmpty:
+          const: true
+        isNotEmpty:
+          const: true
+    TimestampCondition:
+      type: object
+      required:
+        - timestamp
+      additionalProperties: false
+      minProperties: 2
+      maxProperties: 2
+      properties:
+        timestamp:
+          description: "The time to test."
+          type: string
+          enum:
+            - createdTime
+            - updatedTime
+        is:
+          type: string
+          format: date-time
+        lt:
+          type: string
+          format: date-time
+        lte:
+          type: string
+          format: date-time
+        gt:
+          type: string
+          format: date-time
+        gte:
+          type: string
+          format: date-time
+      description: A record timestamp and exactly one operator. Values are any RFC 3339 instant.
+    RelationCreateOptions:
+      type: object
+      additionalProperties: false
+      required:
+        - linkedTableId
+      properties:
+        linkedTableId:
+          $ref: '#/components/schemas/TableId'
+          description: A table of the same base.
+        multiple:
+          type: boolean
+          default: true
+          description: 'False: one record at most.'
+    LookupCreateOptions:
+      type: object
+      additionalProperties: false
+      required:
+        - relationFieldId
+        - sourceFieldId
+      properties:
+        relationFieldId:
+          $ref: '#/components/schemas/FieldId'
+          description: A relation field of this table.
+        sourceFieldId:
+          $ref: '#/components/schemas/FieldId'
+          description: A field of the relation's linked table.
+    TokenInfo:
+      type: object
+      required:
+        - scope
+        - workspaces
+        - expiresTime
+        - version
+      description: The same four values for a personal token and for a connected tool. Nothing says which one was used.
+      properties:
+        scope:
+          anyOf:
+            - type: string
+              enum:
+                - readWrite
+                - readOnly
+            - type: string
+          x-extensible-enum:
+            - readWrite
+            - readOnly
+          description: Treat an unknown scope as `readOnly`.
+        workspaces:
+          description: '`all` (including workspaces joined later) or the list chosen when the access was given.'
+          oneOf:
+            - type: string
+              const: all
+            - type: array
+              items:
+                $ref: '#/components/schemas/WorkspaceId'
+        expiresTime:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: 'When the access ends. Personal token: its expiry, null when it has none. Connected tool: the day the connection ends if it is not used again; each use moves it.'
+        version:
+          anyOf:
+            - type: string
+              enum:
+                - v1
+                - v2
+            - type: string
+          x-extensible-enum:
+            - v1
+            - v2
+          description: '`v1` for a personal token created before v2, `v2` for every other access.'
+    Me:
+      allOf:
+        - $ref: '#/components/schemas/User'
+        - type: object
+          required:
+            - token
+          properties:
+            token:
+              $ref: '#/components/schemas/TokenInfo'
+      example:
+        id: usr_example0000000000000000000000001
+        name: Claire Martin
+        email: claire.martin@example.com
+        language: fr
+        token:
+          scope: readOnly
+          workspaces:
+            - wks_example0000000000000000000000001
+          expiresTime: '2027-02-17T00:00:00.000Z'
+          version: v2

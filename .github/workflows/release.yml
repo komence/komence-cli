@@ -1,0 +1,74 @@
+# Publishes the CLI. It runs only when a person starts it, from main, with a version.
+#
+# The files go to the releases of this repository, with the token of the run. It needs:
+#   - secrets KOMENCE_TEST_TOKEN, KOMENCE_TEST_API_URL, KOMENCE_TEST_BASE, in the environment
+#     « release », limited to main: a test workspace, for the check against the real API that
+#     comes before. All three are secrets: the logs of this repository are public.
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, like 1.0.0"
+        required: true
+permissions:
+  contents: read
+concurrency: release
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      matrix:
+        system: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - run: go test ./...
+      # The keychain of the system itself: compiled everywhere, tried only here.
+      - if: matrix.system != 'ubuntu-latest'
+        run: go test -tags keychain -run TestTheKeychainOfThisComputer ./internal/keychain
+  real:
+    needs: check
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - run: go test -count=1 -tags real -run TestReal ./internal/cli
+        env:
+          KOMENCE_TEST_TOKEN: ${{ secrets.KOMENCE_TEST_TOKEN }}
+          KOMENCE_TEST_API_URL: ${{ secrets.KOMENCE_TEST_API_URL }}
+          KOMENCE_TEST_BASE: ${{ secrets.KOMENCE_TEST_BASE }}
+  publish:
+    needs: real
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - run: scripts/build.sh "$VERSION"
+      - run: cp install.sh dist/
+      - run: >
+          gh release create "v$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA"
+          --title "komence $VERSION" --notes "API contract $(jq -r .version contract/pin.json), commit $GITHUB_SHA. Check a download with SHA256SUMS."
+        env:
+          GH_TOKEN: ${{ github.token }}

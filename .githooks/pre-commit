@@ -1,0 +1,12 @@
+#!/bin/sh
+# Installed by `git config core.hooksPath .githooks`.
+set -eu
+unformatted=$(gofmt -l .)
+if [ -n "$unformatted" ]; then
+  echo "Run gofmt -w on:" "$unformatted" >&2
+  exit 1
+fi
+for system in linux darwin windows; do
+  GOOS=$system go vet ./...
+done
+go test ./...
