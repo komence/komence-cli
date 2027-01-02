@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Komence API
-  version: 2.0.1
+  version: 2.0.3
   summary: Read and write the data of your Komence workspaces.
   description: |-
     The Komence API gives access to workspaces, bases, tables, fields, records and visuals, with resources, HTTP verbs and JSON.
@@ -688,7 +688,7 @@ paths:
         - Fields
       operationId: updateField
       summary: Rename a field or change its options
-      description: '`options` merges: keys sent replace, keys not sent keep their value. `choices` lists every existing option: an option with its `id` is kept or renamed; one without `id` whose name matches an existing option (case ignored) is that option; any other one is created (a `color` left out is kept, a new option gets the default grey). Options are not removed through the API in v2.0: leaving an existing option out gives 422 UNPROCESSABLE; it is removed in Komence, with its confirmation. A new name already used in the table gives 409 NAME_TAKEN. Renaming an option to a name another option has (case ignored) gives 409 NAME_TAKEN. Creation-only keys (`linkedTableId`, `relationFieldId`, `sourceFieldId`) and read-only keys (`reverseFieldId`, `multiple`) are ignored when equal to the current value; a different value gives 400. So the `options` read by GET can be sent back as they are, unless an older text is empty or exceeds a maximum length. The whole field cannot: the body takes only `name` and `options`.'
+      description: '`options` merges: keys sent replace, keys not sent keep their value. `choices` lists every existing option: an option with its `id` is kept or renamed; one without `id` whose name matches an existing option (case ignored) is that option; any other one is created (a `color` left out is kept, a new option gets the default grey). Options are not removed through the API in v2.0: leaving an existing option out gives 422 UNPROCESSABLE; it is removed in Komence, with its confirmation. A new name already used in the table gives 409 NAME_TAKEN. Renaming an option to a name another option has (case ignored) gives 409 NAME_TAKEN. Creation-only keys (`linkedTableId`, `relationFieldId`, `sourceFieldId`) and read-only keys (`reverseFieldId`, `multiple`) are ignored when equal to the current value; a different value gives 400. So the `options` read by GET can be sent back as they are, unless an older text or an older list of options exceeds its maximum, or an older label of a checkbox is empty. The whole field cannot: the body takes only `name` and `options`.'
       x-komence-min-role: creator
       x-komence-effect: write
       responses:
@@ -839,7 +839,7 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
         '422':
-          $ref: '#/components/responses/Unprocessable'
+          $ref: '#/components/responses/UnprocessableRecordWrite'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '500':
@@ -899,7 +899,7 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
         '422':
-          $ref: '#/components/responses/Unprocessable'
+          $ref: '#/components/responses/UnprocessableRecordWrite'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '500':
@@ -1098,7 +1098,7 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
         '422':
-          $ref: '#/components/responses/Unprocessable'
+          $ref: '#/components/responses/UnprocessableRecordWrite'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '500':
@@ -1401,7 +1401,7 @@ components:
     IdempotencyKey:
       name: Idempotency-Key
       in: header
-      description: 'Accepted on every POST, PATCH and DELETE (except `/records/query`). Stored for 24 h per token and key, with a fingerprint of the method, path, query string and body: the same request replayed returns the first response, once the owner''s current rights are checked again (404 if they can no longer see the object; a record that this request deleted still answers `deleted: true`) and with new attachment links; the same key with another fingerprint gives 409 CONFLICT. A request still running holds the key for 60 s at most, during which a replay gives 409; after that the key is free again. After a 500, a 503 or a lost connection, the write may have been done: retry with the same key. If it was done, its answer comes back; otherwise the request runs. A 5xx or a 429 is never stored. Every other answer to the request is, refusals included (400, 403, 404, 409 NAME_TAKEN, 422): once the cause is corrected, use a new key. Renewing the access of a connected tool changes nothing for its keys. Not replayed after the token is revoked.'
+      description: 'Accepted on every POST, PATCH and DELETE (except `/records/query`). Stored for 24 h per token and key, with a fingerprint of the method, path, query string and body: the same request replayed returns the first response, once the owner''s current rights are checked again (404 if they can no longer see the object; a record that this request deleted still answers `deleted: true`) and with new attachment links; the same key with another fingerprint gives 409 CONFLICT. A request still running holds the key for 60 s at most, during which a replay gives 409; after that the key is free again. After a 500, a 503 or a lost connection, the write may have been done: retry with the same key. If it was done, its answer comes back; otherwise the request runs. A 401, a 429 or a 5xx is never stored. Every other answer given once the key is accepted is, refusals included (400, 403, 404, 409 NAME_TAKEN, 422): once the cause is corrected, use a new key. One 422 is no refusal: the one whose `error.message` says that everything was written. Keep the same key after it: a replay only reads the records again, while a new key would write a second time. Renewing the access of a connected tool changes nothing for its keys. Not replayed after the token is revoked.'
       schema:
         type: string
         maxLength: 255
@@ -1512,6 +1512,21 @@ components:
             $ref: '#/components/schemas/Error'
     Unprocessable:
       description: PLAN_LIMIT_REACHED (see `limit`) or UNPROCESSABLE (a valid request refused by a Komence rule, or a base synced from Airtable).
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+        X-RateLimit-Limit:
+          $ref: '#/components/headers/X-RateLimit-Limit'
+        X-RateLimit-Remaining:
+          $ref: '#/components/headers/X-RateLimit-Remaining'
+        X-RateLimit-Reset:
+          $ref: '#/components/headers/X-RateLimit-Reset'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    UnprocessableRecordWrite:
+      description: 'PLAN_LIMIT_REACHED (see `limit`) or UNPROCESSABLE (a valid request refused by a Komence rule, or a base synced from Airtable): nothing was written, with one exception. When the records were written but cannot be returned, because they hold too much data or something changed meanwhile, the answer is UNPROCESSABLE too: everything was written, and `error.message` says so and gives the ids of the records, to read them one by one. Sent again without an `Idempotency-Key` or with a new one, the request would be done twice. Sent again with the same key within 24 h, it is safe: nothing is written again, the records are only read again, and the answer is the success if they can now be returned, or a 404 if one of them is gone.'
       headers:
         X-Request-Id:
           $ref: '#/components/headers/X-Request-Id'
@@ -1925,7 +1940,7 @@ components:
     TextValueInput:
       type: string
       maxLength: 500
-      description: Up to 500 characters. An empty string empties the field, like `null`.
+      description: 'Up to 500 characters. Length is counted in UTF-16 code units: most emoji count as two, some as more. An empty string empties the field, like `null`.'
       example: SAP S/4HANA
     LongTextValue:
       type: string
@@ -1936,7 +1951,7 @@ components:
     LongTextValueInput:
       type: string
       maxLength: 15000
-      description: Up to 15 000 characters, line breaks as `\n`. An empty string empties the field, like `null`.
+      description: 'Up to 15 000 characters, line breaks as `\n`. Length is counted in UTF-16 code units: most emoji count as two, some as more. An empty string empties the field, like `null`.'
       example: |-
         ERP of the group.
         Finance and purchasing.
@@ -1978,7 +1993,7 @@ components:
       type: string
       maxLength: 500
       pattern: '^[Hh][Tt][Tt][Pp][Ss]?:'
-      description: 'An absolute URL in `http:` or `https:`, up to 500 characters.'
+      description: 'An absolute URL in `http:` or `https:`, up to 500 characters. Length is counted in UTF-16 code units: most emoji count as two, some as more.'
       example: https://www.sap.com
     SelectValue:
       type: string
@@ -2632,6 +2647,7 @@ components:
           type: string
           minLength: 1
           maxLength: 80
+          description: 'The name of the table: up to 80 characters, and up to 120 UTF-16 code units. Most emoji count as one character and two units.'
         fields:
           type: array
           maxItems: 50
@@ -2648,6 +2664,7 @@ components:
           type: string
           minLength: 1
           maxLength: 80
+          description: 'The name of the table: up to 80 characters, and up to 120 UTF-16 code units. Most emoji count as one character and two units.'
     UpdateFieldRequest:
       type: object
       additionalProperties: false
@@ -2873,9 +2890,8 @@ components:
           type: string
           pattern: ^opt_[A-Za-z0-9_-]+$
         name:
-          description: "The label of the option."
+          description: 'The label of the option, up to 50 characters. Length is counted in UTF-16 code units: most emoji count as two, some as more. Empty only with the `id` of an option that has no label: it stays without one.'
           type: string
-          minLength: 1
           maxLength: 50
         color:
           type: string
@@ -2883,8 +2899,13 @@ components:
       anyOf:
         - required:
             - id
-        - required:
+        - type: object
+          required:
             - name
+          properties:
+            name:
+              type: string
+              minLength: 1
       description: 'In `PATCH /fields/{fieldId}`: `{ id }` alone keeps the option as it is; `{ id, name }` renames it; `{ name }` matches an existing option by name (case ignored), or creates one. Option names are unique in a field, case ignored. A `color` left out is kept (a new option gets the default grey).'
       additionalProperties: false
     NumberOptions:
@@ -2904,8 +2925,7 @@ components:
         precision:
           type: integer
           minimum: 0
-          maximum: 4
-          description: Decimals displayed.
+          description: 'Decimals displayed: 0 to 4, or the precision the field already has, unchanged, when an older one is higher.'
         unit:
           type: string
           maxLength: 10
@@ -2924,8 +2944,7 @@ components:
         precision:
           type: integer
           minimum: 0
-          maximum: 4
-          description: Decimals displayed.
+          description: 'Decimals displayed: 0 to 4, or the precision the field already has, unchanged, when an older one is higher.'
     SelectOptions:
       type: object
       required:

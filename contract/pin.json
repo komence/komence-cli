@@ -1,6 +1,6 @@
 {
-  "tag": "api-v2/2.0.1",
-  "version": "2.0.1",
-  "commit": "243e1b338fb034acac4a550d1727b69197d7a473",
-  "sha256": "44165cea4568a86c86aeace3c0db22f74d74e361c198d3d36ffca4b942ad80f9"
+  "tag": "api-v2/2.0.3",
+  "version": "2.0.3",
+  "commit": "0bc69fbd63854cf2530d20c916179d94aac2f421",
+  "sha256": "c148cbb3c8bf293bea27420924ea174d6348ab97d5eaaf60a48af182724d0d33"
 }

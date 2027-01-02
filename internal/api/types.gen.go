@@ -1,11 +1,11 @@
-// Code generated from contract/openapi.yaml 2.0.1 by tools/generate. DO NOT EDIT.
+// Code generated from contract/openapi.yaml 2.0.3 by tools/generate. DO NOT EDIT.
 
 package api
 
 import "encoding/json"
 
 // ContractVersion is the contract this client was written from.
-const ContractVersion = "2.0.1"
+const ContractVersion = "2.0.3"
 
 // WorkspaceID — comes from the contract.
 type WorkspaceID = string

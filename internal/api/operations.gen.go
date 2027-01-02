@@ -1,4 +1,4 @@
-// Code generated from contract/openapi.yaml 2.0.1 by tools/generate. DO NOT EDIT.
+// Code generated from contract/openapi.yaml 2.0.3 by tools/generate. DO NOT EDIT.
 
 package api
 

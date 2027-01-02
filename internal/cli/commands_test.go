@@ -120,7 +120,7 @@ func TestHelpAndVersionNeedNothing(t *testing.T) {
 	b.expect(exitDone, []string{"records upsert"}, "--help")
 	b.expect(exitDone, []string{"--match-on", "batches of 10"}, "records", "upsert", "--help")
 	b.expect(exitDone, []string{"--match-on"}, "help", "records", "upsert")
-	b.expect(exitDone, []string{"komence dev", "API contract 2.0.1)"}, "--version")
+	b.expect(exitDone, []string{"komence dev", "API contract 2.0.3)"}, "--version")
 	for _, c := range commands() {
 		b.expect(exitDone, []string{c.summary}, append(strings.Fields(c.path), "--help")...)
 	}
